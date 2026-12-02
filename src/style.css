@@ -345,6 +345,13 @@ select { width: 100%; margin-bottom: 4px; }
   font-family: Oxanium, "Noto Sans SC", sans-serif;
   font-size: 18px;
 }
+#export-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 18px;
+}
+#export-actions[hidden] { display: none; }
+#export-actions button { flex: 1; }
 
 @media (max-height: 760px) {
   #panel { max-height: calc(100dvh - 150px); top: 8px; }

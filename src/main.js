@@ -1,12 +1,13 @@
 import { createEngine } from './audio/engine.js';
 import { createDemoSong } from './demo/song.js';
+import { deleteExportFile, readFinishedExport } from './export/disk.js';
 import { encodeSongVideo } from './export/encode.js';
 import { createVideoCapture } from './export/video.js';
 import { bindComputerKeyboard } from './input/keyboard.js';
 import { openMidi } from './input/midi.js';
 import { parseMidi } from './midi/parse.js';
 import { encodeMidi } from './midi/write.js';
-import { downloadBlob, formatTime, safeName } from './util.js';
+import { downloadBlob, formatBytes, formatTime, safeName } from './util.js';
 import { createRenderer } from './visual/renderer.js';
 
 const STORE = 'lumina-settings-v1';
@@ -105,6 +106,7 @@ let lastTake = null;
 let seeking = false;
 let videoMode = null;
 let exportPhase = null;
+let pendingVideo = null;
 let toastTimer = 0;
 let frameAcc = 0;
 
@@ -326,7 +328,7 @@ function setMode(mode, reset = true) {
 function sync() {
   const song = engine.getSong();
   const playing = engine.isPlaying();
-  const exporting = exportPhase != null;
+  const exporting = exportPhase != null || pendingVideo != null;
   els.play.textContent = playing ? '暂停' : '播放';
   els.rec.textContent = engine.isRecording() ? '停止录音' : '录制演奏';
   els.rec.classList.toggle('primary', engine.isRecording());
@@ -507,8 +509,11 @@ async function toggleVideo() {
 }
 
 function beginExportScreen() {
+  pendingVideo = null;
   exportPhase = 'render';
-  $('export-note').textContent = '正在直接渲染整曲，不用等它播完。请留在这个页面。完成后会自动弹出下载。';
+  $('export-title').textContent = '正在导出视频';
+  $('export-actions').hidden = true;
+  $('export-note').textContent = '正在直接渲染整曲，并写入磁盘。可以先去别的窗口，不要关闭这个页面。完成后会自动弹出下载。';
   $('export-bar-fill').style.width = '0%';
   $('export-progress').textContent = '0%';
 }
@@ -530,6 +535,9 @@ async function exportSongVideo() {
   const prevLoop = engine.isLoop();
   let suspended = false;
   let capturing = false;
+  const releaseHold = engine.holdExport();
+  const filename = `Lumina-${safeName(song.title)}.mp4`;
+  navigator.storage?.persist?.();
   try {
     engine.pause();
     engine.setLoop(false);
@@ -543,30 +551,46 @@ async function exportSongVideo() {
     renderer.beginExport();
     capturing = true;
     renderer.prepareExport(song);
-    const blob = await encodeSongVideo({
+    const saved = await encodeSongVideo({
       song,
-      canvas,
+      canvas: renderer.exportCanvas(),
       speed: settings.speed / 100,
       volume: settings.volume / 100,
       fps: settings.exportFps,
       audio: settings.exportAudio,
+      filename,
       paint: (songTime, dt, now) => renderer.paintExport(songTime, dt, now),
       onProgress: showExportProgress
     });
-    showExportProgress(1, '渲染完成，正在保存。下载会自动弹出。', '100%');
-    if (blob?.size) downloadBlob(blob, `Lumina-${safeName(song.title)}.mp4`);
-    else toast('没有生成视频');
+    if (saved?.file?.size) {
+      pendingVideo = { blob: saved.file, filename: saved.filename, size: saved.file.size };
+    } else {
+      toast('没有生成视频');
+    }
   } catch (error) {
     toast(error?.message || '导出失败');
   } finally {
+    releaseHold();
     if (capturing) renderer.endCapture();
     renderer.beginRun(engine.getSong(), engine.getSongTime());
     if (suspended) renderer.resume();
     videoMode = null;
-    exportPhase = null;
     engine.setLoop(prevLoop);
+    if (pendingVideo) {
+      exportPhase = 'done';
+      $('export-title').textContent = '导出完成';
+      $('export-note').textContent = `视频已写入这个浏览器（${formatBytes(pendingVideo.size)}）。下载会自动开始。如果没有弹出，或这个页面被关掉，重新打开后仍可点「保存视频」。存完再点「完成」。`;
+      $('export-bar-fill').style.width = '100%';
+      $('export-progress').textContent = '100%';
+      $('export-actions').hidden = false;
+    } else {
+      exportPhase = null;
+      $('export-title').textContent = '正在导出视频';
+      $('export-actions').hidden = true;
+    }
     if (prevMode !== settings.mode) setMode(prevMode);
     else sync();
+    if (pendingVideo) downloadBlob(pendingVideo.blob, pendingVideo.filename);
   }
 }
 
@@ -822,6 +846,18 @@ function bindControls() {
   };
   els.video.onclick = () => toggleVideo();
   els.exportVideo.onclick = () => exportSongVideo();
+  $('btn-export-save').onclick = () => {
+    if (pendingVideo) downloadBlob(pendingVideo.blob, pendingVideo.filename);
+  };
+  $('btn-export-done').onclick = () => {
+    pendingVideo = null;
+    exportPhase = null;
+    $('export-title').textContent = '正在导出视频';
+    $('export-actions').hidden = true;
+    sessionStorage.setItem('lumina-export-dismissed', String(Date.now()));
+    setTimeout(() => { deleteExportFile(); }, 180000);
+    sync();
+  };
   $('btn-full').onclick = () => toggleFull();
 
   window.addEventListener('dragover', (event) => {
@@ -845,8 +881,32 @@ function bindControls() {
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && videoMode === 'manual') toast('页面切到后台后，录制的视频可能会卡顿');
   });
+  window.addEventListener('beforeunload', (event) => {
+    if (!exportPhase && !pendingVideo) return;
+    event.preventDefault();
+    event.returnValue = '';
+  });
 }
 
 document.fonts?.load('800 64px Oxanium');
 document.fonts?.load('700 28px "Noto Sans SC"');
 sync();
+restoreExport();
+
+async function restoreExport() {
+  const dismissed = Number(sessionStorage.getItem('lumina-export-dismissed') || 0);
+  if (dismissed && Date.now() - dismissed < 200000) {
+    setTimeout(() => { deleteExportFile(); }, 180000);
+    return;
+  }
+  const saved = await readFinishedExport();
+  if (!saved || exportPhase || pendingVideo) return;
+  pendingVideo = { blob: saved.file, filename: saved.filename, size: saved.size };
+  exportPhase = 'done';
+  $('export-title').textContent = '上次的视频还在';
+  $('export-note').textContent = `上次导出的视频还在这个浏览器里（${formatBytes(saved.size)}）。点「保存视频」存到电脑，存完再点「完成」。`;
+  $('export-bar-fill').style.width = '100%';
+  $('export-progress').textContent = '100%';
+  $('export-actions').hidden = false;
+  sync();
+}

@@ -143,7 +143,7 @@
         <button id="btn-video" type="button">录制画面</button>
         <button id="btn-export-video" type="button">导出整曲视频</button>
       </div>
-      <p class="hint">整曲导出为 1080p MP4，可选 30 或 60 帧，也可以关掉声音。不用等曲子播完。导出时会挡住其他操作，完成后自动弹出下载。请留在这个页面，这样渲染更快。</p>
+      <p class="hint">整曲导出为 1080p MP4，可选 30 或 60 帧，也可以关掉声音。不用等曲子播完。画面会边导出边写入这个浏览器，可以先去别的窗口，不要关闭这个页面。完成后自动弹出下载；如果页面被关掉，重新打开还能再保存一次。</p>
       <button id="btn-full" type="button" class="wide">全屏</button>
     </section>
 
@@ -159,9 +159,13 @@
   <div id="export-mask" hidden role="dialog" aria-modal="true" aria-labelledby="export-title">
     <div class="export-card">
       <h2 id="export-title">正在导出视频</h2>
-      <p id="export-note">正在直接渲染整曲，不用等它播完。请留在这个页面。完成后会自动弹出下载。</p>
+      <p id="export-note">正在直接渲染整曲，并写入磁盘。可以先去别的窗口，不要关闭这个页面。完成后会自动弹出下载。</p>
       <div class="export-track" aria-hidden="true"><span id="export-bar-fill"></span></div>
       <p id="export-progress">0%</p>
+      <div id="export-actions" class="export-actions" hidden>
+        <button id="btn-export-save" type="button" class="primary">保存视频</button>
+        <button id="btn-export-done" type="button">完成</button>
+      </div>
     </div>
   </div>
   <div id="toast" role="status"></div>

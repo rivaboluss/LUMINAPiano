@@ -178,6 +178,50 @@ export function createEngine() {
       synth.stopScheduled();
       schedCursor = lowerBound(song.notes, getSongTime() - 0.001);
     },
+    holdExport() {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      gain.gain.value = 0.02;
+      osc.frequency.value = 20;
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      const resumed = ctx.resume();
+      let peerA = null;
+      let peerB = null;
+      try {
+        peerA = new RTCPeerConnection({ iceServers: [] });
+        peerB = new RTCPeerConnection({ iceServers: [] });
+        peerA.createDataChannel('lumina-export');
+        peerA.onicecandidate = (event) => {
+          if (event.candidate) peerB.addIceCandidate(event.candidate).catch(() => {});
+        };
+        peerB.onicecandidate = (event) => {
+          if (event.candidate) peerA.addIceCandidate(event.candidate).catch(() => {});
+        };
+        peerA.createOffer()
+          .then((offer) => peerA.setLocalDescription(offer))
+          .then(() => peerB.setRemoteDescription(peerA.localDescription))
+          .then(() => peerB.createAnswer())
+          .then((answer) => peerB.setLocalDescription(answer))
+          .then(() => peerA.setRemoteDescription(peerB.localDescription))
+          .catch(() => {});
+      } catch {
+        peerA = null;
+        peerB = null;
+      }
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        try { osc.stop(); } catch { /* already stopped */ }
+        try { osc.disconnect(); } catch { /* already disconnected */ }
+        try { gain.disconnect(); } catch { /* already disconnected */ }
+        try { peerA?.close(); } catch { /* already closed */ }
+        try { peerB?.close(); } catch { /* already closed */ }
+        return resumed;
+      };
+    },
     setLiveSound(value) {
       liveSound = !!value;
       if (!liveSound) {

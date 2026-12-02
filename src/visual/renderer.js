@@ -2,7 +2,7 @@ import { createLayout, hitTest } from '../piano/layout.js';
 import { clamp, formatTime, lowerBound, rgba, roundRect } from '../util.js';
 import { getTheme } from './theme.js';
 import { createParticles } from './particles.js';
-import { drawKeyboard } from './keyboard.js';
+import { drawKeyboard, renderKeyboardPlate } from './keyboard.js';
 
 const HIT_EARLY = 0.11;
 const HIT_LATE = 0.14;
@@ -17,7 +17,9 @@ const JUDGE = {
 const SCORE = { perfect: 300, great: 200, good: 100 };
 
 export function createRenderer(canvas) {
-  const ctx = canvas.getContext('2d', { alpha: false });
+  const viewCtx = canvas.getContext('2d', { alpha: false });
+  let ctx = viewCtx;
+  let exportCanvas = null;
   const particles = createParticles();
   const stars = Array.from({ length: 90 }, () => ({
     x: Math.random(),
@@ -40,6 +42,8 @@ export function createRenderer(canvas) {
   let pixelBudget = 2560 * 1440;
   let bgPulse = false;
   let stillBg = null;
+  let keyPlate = null;
+  let keyPlateKey = '';
   let layout = null;
   let lookAhead = 2.6;
   let particleLevel = 2;
@@ -69,6 +73,7 @@ export function createRenderer(canvas) {
   let fxCursor = 0;
   let missCursor = 0;
   const glow = new Map();
+  let glowClock = 0;
   const liveHolds = new Map();
   const chartHolds = new Map();
   const releases = [];
@@ -99,6 +104,7 @@ export function createRenderer(canvas) {
     wash = null;
     stillBg = null;
     bgKey = '';
+    keyPlate = null;
   }
 
   function resize() {
@@ -121,19 +127,42 @@ export function createRenderer(canvas) {
     return particles.multiplier(particleLevel);
   }
 
-  function refreshGlow(midi, velocity) {
+  function refreshGlow(midi, velocity, retrigger) {
     const live = liveHolds.has(midi);
     const chart = chartHolds.get(midi) || 0;
+    const prev = glow.get(midi);
     if (live || chart > 0) {
-      const prev = glow.get(midi);
       glow.set(midi, {
         held: true,
         vel: velocity || prev?.vel || liveHolds.get(midi) || 80,
-        color: noteColor('flow', midi)
+        color: noteColor('flow', midi),
+        level: retrigger ? 0 : 1,
+        darkUntil: retrigger ? glowClock + 0.06 : 0
       });
       return;
     }
-    glow.delete(midi);
+    if (!prev) return;
+    prev.held = false;
+  }
+
+  function updateGlow(dt) {
+    const step = Math.min(0.05, Math.max(0, dt));
+    glowClock += step;
+    for (const [midi, item] of glow) {
+      if (item.held) {
+        if (glowClock < item.darkUntil) {
+          item.level = 0;
+          continue;
+        }
+        if (item.level < 1) {
+          item.level += (1 - item.level) * (1 - Math.exp(-step * 28));
+          if (item.level > 0.97) item.level = 1;
+        }
+        continue;
+      }
+      item.level *= Math.exp(-step * 18.5);
+      if (item.level < 0.025) glow.delete(midi);
+    }
   }
 
   function paletteOf(kind) {
@@ -192,9 +221,10 @@ export function createRenderer(canvas) {
   }
 
   function chartDown(note, visual) {
+    const again = (chartHolds.get(note.midi) || 0) > 0 || (glow.get(note.midi)?.level || 0) > 0.08;
     chartHolds.set(note.midi, (chartHolds.get(note.midi) || 0) + 1);
     releases.push({ time: note.end, midi: note.midi });
-    refreshGlow(note.midi, note.velocity);
+    refreshGlow(note.midi, note.velocity, again);
     if (visual) burstAt(note.midi, note.velocity, note.velocity > 102);
   }
 
@@ -488,14 +518,37 @@ export function createRenderer(canvas) {
     }
   }
 
+  let hitGlow = null;
+
+  function hitGlowSprite() {
+    if (hitGlow) return hitGlow;
+    const plate = document.createElement('canvas');
+    plate.width = 64;
+    plate.height = 24;
+    const g = plate.getContext('2d');
+    g.shadowColor = '#ffffff';
+    g.shadowBlur = 8;
+    g.fillStyle = '#ffffff';
+    g.fillRect(0, 11, 64, 2);
+    hitGlow = plate;
+    return plate;
+  }
+
+  function keyboardPlate(opts) {
+    const key = `${opts.width}x${opts.height}@${opts.keyTop}x${opts.keyH}:${opts.dpr}:${opts.showLabels ? 1 : 0}`;
+    if (!keyPlate || keyPlateKey !== key) {
+      keyPlate = renderKeyboardPlate(opts);
+      keyPlateKey = key;
+    }
+    return keyPlate;
+  }
+
   function drawHitLine(now) {
     const pulse = 0.28 + energy * 0.45 + Math.sin(now * 3) * 0.04;
+    const glow = hitGlowSprite();
     ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.shadowColor = combo >= 20 ? '#ffe566' : '#ffffff';
-    ctx.shadowBlur = 6 + energy * 8;
-    ctx.fillStyle = `rgba(255,255,255,${pulse})`;
-    ctx.fillRect(0, hitY, width, 1);
+    ctx.globalAlpha = Math.max(0.18, Math.min(1, pulse));
+    ctx.drawImage(glow, 0, hitY - 11, width, 24);
     ctx.restore();
     if (sustain) {
       ctx.fillStyle = rgba(theme.accent2, 0.16);
@@ -636,6 +689,7 @@ export function createRenderer(canvas) {
     }
     if (result) result.age += dt;
 
+    updateGlow(dt);
     processReleases(songTime);
 
     if (playing && songRef && mode === 'auto') {
@@ -696,7 +750,7 @@ export function createRenderer(canvas) {
     if (!songRef && liveHolds.size === 0 && glow.size === 0) attract(dt);
     particles.draw(ctx);
     ctx.restore();
-    drawKeyboard(ctx, {
+    const keyOpts = {
       layout,
       keyTop: hitY,
       keyH,
@@ -706,8 +760,10 @@ export function createRenderer(canvas) {
       glow,
       showLabels,
       energy,
-      hover
-    });
+      hover,
+      dpr
+    };
+    drawKeyboard(ctx, { ...keyOpts, plate: keyboardPlate(keyOpts) });
     drawHitLine(now);
     drawHud(songTime, playing, now);
   }
@@ -737,12 +793,13 @@ export function createRenderer(canvas) {
       recording = true;
     },
     beginExport() {
-      recording = false;
-      dpr = 1;
-      canvas.width = 1920;
-      canvas.height = 1080;
-      layoutFrame(1920, 1080);
       recording = true;
+      exportCanvas = document.createElement('canvas');
+      exportCanvas.width = 1920;
+      exportCanvas.height = 1080;
+      ctx = exportCanvas.getContext('2d', { alpha: false });
+      dpr = 1;
+      layoutFrame(1920, 1080);
     },
     setBgPulse(value) {
       bgPulse = !!value;
@@ -765,10 +822,15 @@ export function createRenderer(canvas) {
       energy = 0;
       judge = null;
     },
+    exportCanvas() {
+      return exportCanvas || canvas;
+    },
     paintExport(songTime, dt, now) {
       stepAndDraw(dt, now, songTime, true);
     },
     endCapture() {
+      ctx = viewCtx;
+      exportCanvas = null;
       if (!recording && pixelBudget === 2560 * 1440) return;
       recording = false;
       pixelBudget = 2560 * 1440;
@@ -884,8 +946,9 @@ export function createRenderer(canvas) {
       }
     },
     liveDown(midi, velocity) {
+      const again = liveHolds.has(midi) || (glow.get(midi)?.level || 0) > 0.08;
       liveHolds.set(midi, velocity);
-      refreshGlow(midi, velocity);
+      refreshGlow(midi, velocity, again);
       const now = getNow();
       for (let i = liveNotes.length - 1; i >= 0; i--) {
         if (liveNotes[i].midi === midi && liveNotes[i].end == null) liveNotes[i].end = now;

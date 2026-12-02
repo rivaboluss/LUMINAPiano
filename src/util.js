@@ -16,6 +16,13 @@ export function rgba(hex, alpha) {
   return `rgba(${r},${g},${b},${alpha})`;
 }
 
+export function formatBytes(bytes) {
+  if (!Number.isFinite(bytes) || bytes < 0) bytes = 0;
+  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;
+  if (bytes >= 1e6) return `${Math.round(bytes / 1e6)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1e3))} KB`;
+}
+
 export function formatTime(sec) {
   if (!Number.isFinite(sec) || sec < 0) sec = 0;
   const m = Math.floor(sec / 60);
@@ -45,10 +52,15 @@ export function roundRect(ctx, x, y, w, h, r) {
 
 export function downloadBlob(blob, filename) {
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
+  const url = URL.createObjectURL(blob);
+  a.href = url;
   a.download = filename;
+  a.rel = 'noopener';
+  a.style.display = 'none';
+  document.body.appendChild(a);
   a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  setTimeout(() => a.remove(), 1000);
+  setTimeout(() => URL.revokeObjectURL(url), 30 * 60 * 1000);
 }
 
 export function safeName(name) {

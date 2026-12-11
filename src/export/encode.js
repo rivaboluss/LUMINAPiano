@@ -134,6 +134,7 @@ async function renderSongAudio(song, { speed, volume, sampleRate, samples, onSli
     const length = Math.max(1, Math.ceil(renderSeconds * sampleRate));
     const ctx = new OfflineAudioContext(2, length, sampleRate);
     const synth = createSynth(ctx);
+    await synth.whenReady();
     synth.master.gain.setValueAtTime(gain, 0);
     for (const note of notes) {
       const when = note.start / speed - sliceStart;

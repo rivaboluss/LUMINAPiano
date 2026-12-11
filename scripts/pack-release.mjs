@@ -232,6 +232,20 @@ async function smokeTest(dir) {
     }
     const missing = await rawGet(port, '/no-such-file.txt');
     if (missing.status !== 404) throw new Error(`missing file status ${missing.status}`);
+    if (!html.includes('Salamander Grand Piano') || !html.includes('Alexander Holm') || !html.includes('CC BY 3.0')) {
+      throw new Error('index.html is missing the piano credit');
+    }
+    const sample = await rawGet(port, '/samples/salamander/C4.ogg');
+    const sampleType = String(sample.headers['content-type'] || '');
+    if (sample.status !== 200 || !/ogg/.test(sampleType) || sample.body.length < 20000) {
+      throw new Error(`piano sample status ${sample.status} type ${sampleType} size ${sample.body.length}`);
+    }
+    if (sample.body.subarray(0, 4).toString('ascii') !== 'OggS') throw new Error('piano sample is not an ogg file');
+    const credits = await rawGet(port, '/samples/salamander/CREDITS.txt');
+    const creditsText = credits.body.toString('utf8');
+    if (credits.status !== 200 || !creditsText.includes('Alexander Holm') || !creditsText.includes('CC BY 3.0')) {
+      throw new Error('piano credits are missing from the release');
+    }
     console.log(`Smoke test passed on ${url} (${faceCount} font faces, script ${scriptFile.body.length} bytes)`);
   } finally {
     await stopServer(child);
@@ -289,7 +303,7 @@ fs.rmSync(smokeDir, { recursive: true, force: true });
 fs.mkdirSync(releaseDir, { recursive: true });
 
 console.log('Running tests...');
-await run(process.execPath, ['--test', 'tests/core.test.js']);
+await run(process.execPath, ['--test', 'tests/core.test.js', 'tests/samples.test.js']);
 console.log('Building icon...');
 await buildIcons();
 console.log('Building...');

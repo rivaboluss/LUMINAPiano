@@ -55,7 +55,7 @@ export function createEngine() {
   }
 
   function schedule() {
-    if (!playing || !song) return;
+    if (!playing || !song || !synth.isReady()) return;
     const time = getSongTime();
     const horizon = time + 0.3;
     const audible = shouldPlaySong() && ctx.state === 'running';
@@ -113,6 +113,7 @@ export function createEngine() {
     isRecording: () => !!recording,
     async resume() {
       if (ctx.state !== 'running') await ctx.resume();
+      await synth.whenReady();
     },
     load(next) {
       song = next;

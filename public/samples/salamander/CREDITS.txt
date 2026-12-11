@@ -1,0 +1,15 @@
+Salamander Grand Piano
+Yamaha C5 grand piano, recorded by Alexander Holm.
+
+This folder contains the 44.1 kHz stereo Ogg Vorbis samples used for playback:
+one recorded dynamic, sampled in minor thirds from A0 to C8.
+Notes between those pitches are pitch-shifted by at most one semitone.
+Quieter notes are played a little darker, because only one dynamic was recorded.
+The close stereo image of the original recording is kept, and the app adds a short hall.
+
+License: Creative Commons Attribution 3.0 Unported (CC BY 3.0)
+https://creativecommons.org/licenses/by/3.0/
+
+Author: Alexander Holm
+Source: https://archive.org/details/SalamanderGrandPianoV3
+Browser copies: https://github.com/Tonejs/audio/tree/master/salamander

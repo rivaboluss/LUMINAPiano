@@ -1,48 +1,113 @@
-function stiffness(midi) {
-  const x = (midi - 21) / 87;
-  return 0.00008 + 0.0005 * x * x + (midi < 34 ? 0.00022 : 0);
-}
+export const SALAMANDER_NOTES = [
+  ['A0', 21],
+  ['C1', 24],
+  ['Ds1', 27],
+  ['Fs1', 30],
+  ['A1', 33],
+  ['C2', 36],
+  ['Ds2', 39],
+  ['Fs2', 42],
+  ['A2', 45],
+  ['C3', 48],
+  ['Ds3', 51],
+  ['Fs3', 54],
+  ['A3', 57],
+  ['C4', 60],
+  ['Ds4', 63],
+  ['Fs4', 66],
+  ['A4', 69],
+  ['C5', 72],
+  ['Ds5', 75],
+  ['Fs5', 78],
+  ['A5', 81],
+  ['C6', 84],
+  ['Ds6', 87],
+  ['Fs6', 90],
+  ['A6', 93],
+  ['C7', 96],
+  ['Ds7', 99],
+  ['Fs7', 102],
+  ['A7', 105],
+  ['C8', 108]
+];
 
-function partialHz(freq, n, bend) {
-  return freq * n * Math.sqrt(1 + bend * n * n);
-}
+let library = null;
+let loading = null;
 
-function ringTime(midi, n) {
-  const base = midi < 38 ? 5.2 : midi < 52 ? 3.6 : midi < 68 ? 2.5 : midi < 84 ? 1.28 : 0.58;
-  return base / (1 + (n - 1) * 0.78);
+function sampleUrl(name) {
+  const base = import.meta.env.BASE_URL || '/';
+  return `${base}samples/salamander/${name}.ogg`;
 }
 
 function damperTime(midi) {
-  if (midi < 40) return 0.26;
-  if (midi < 58) return 0.15;
-  if (midi < 78) return 0.085;
-  return 0.048;
+  if (midi < 40) return 0.42;
+  if (midi < 58) return 0.28;
+  if (midi < 78) return 0.16;
+  return 0.09;
+}
+
+function nearest(midi) {
+  let bestMidi = 21;
+  let bestDist = 128;
+  for (const record of library.values()) {
+    const dist = Math.abs(midi - record.midi);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestMidi = record.midi;
+    }
+  }
+  return library.get(bestMidi);
+}
+
+async function decodeLibrary(ctx) {
+  const records = new Map();
+  await Promise.all(SALAMANDER_NOTES.map(async ([name, midi]) => {
+    const response = await fetch(sampleUrl(name));
+    if (!response.ok) throw new Error(`无法加载钢琴采样 ${name}`);
+    const audio = await ctx.decodeAudioData(await response.arrayBuffer());
+    records.set(midi, { midi, buffer: audio });
+  }));
+  return records;
+}
+
+function loadLibrary(ctx) {
+  if (library) return Promise.resolve(library);
+  if (!loading) {
+    loading = decodeLibrary(ctx).then((records) => {
+      library = records;
+      return records;
+    }).catch((error) => {
+      loading = null;
+      throw error;
+    });
+  }
+  return loading;
 }
 
 function makeHall(ctx) {
   const rate = ctx.sampleRate;
-  const seconds = 3.15;
+  const seconds = 2.05;
   const length = Math.floor(rate * seconds);
   const impulse = ctx.createBuffer(2, length, rate);
-  const taps = [0.013, 0.019, 0.028, 0.037, 0.049, 0.063, 0.081, 0.104];
+  const taps = [0.012, 0.019, 0.029, 0.041, 0.057, 0.078];
   for (let channel = 0; channel < 2; channel++) {
     const data = impulse.getChannelData(channel);
     let low = 0;
-    const tone = 0.055 + channel * 0.012;
+    const tone = 0.04 + channel * 0.01;
     for (let i = 0; i < length; i++) {
       const t = i / rate;
       const white = Math.random() * 2 - 1;
       low += tone * (white - low);
-      data[i] = low * Math.exp(-1.45 * t);
+      data[i] = low * Math.exp(-1.85 * t);
     }
     let peak = 0.0001;
     for (let i = 0; i < length; i++) peak = Math.max(peak, Math.abs(data[i]));
-    const scale = 0.5 / peak;
+    const scale = 0.42 / peak;
     for (let i = 0; i < length; i++) data[i] *= scale;
     taps.forEach((tap, index) => {
-      const center = Math.floor((tap + channel * 0.0018) * rate);
-      const amp = (index % 2 ? 0.42 : -0.36) * Math.pow(0.8, index);
-      const width = 10;
+      const center = Math.floor((tap + channel * 0.0016) * rate);
+      const amp = (index % 2 ? 0.34 : -0.28) * Math.pow(0.78, index);
+      const width = 8;
       for (let k = -width; k <= width; k++) {
         const at = center + k;
         if (at < 0 || at >= length) continue;
@@ -56,10 +121,8 @@ function makeHall(ctx) {
 
 export function createSynth(ctx) {
   const input = ctx.createGain();
-  const body = ctx.createBiquadFilter();
-  const air = ctx.createBiquadFilter();
   const dry = ctx.createGain();
-  const predelay = ctx.createDelay(0.1);
+  const predelay = ctx.createDelay(0.08);
   const convolver = ctx.createConvolver();
   const wetHighpass = ctx.createBiquadFilter();
   const wetLowpass = ctx.createBiquadFilter();
@@ -67,32 +130,23 @@ export function createSynth(ctx) {
   const compressor = ctx.createDynamicsCompressor();
   const master = ctx.createGain();
 
-  body.type = 'peaking';
-  body.frequency.value = 210;
-  body.Q.value = 0.8;
-  body.gain.value = 3.2;
-  air.type = 'highshelf';
-  air.frequency.value = 3400;
-  air.gain.value = 1.4;
-  dry.gain.value = 0.86;
-  predelay.delayTime.value = 0.028;
+  dry.gain.value = 0.94;
+  predelay.delayTime.value = 0.021;
   convolver.buffer = makeHall(ctx);
   wetHighpass.type = 'highpass';
-  wetHighpass.frequency.value = 160;
+  wetHighpass.frequency.value = 180;
   wetLowpass.type = 'lowpass';
-  wetLowpass.frequency.value = 4600;
-  wet.gain.value = 0.74;
-  compressor.threshold.value = -18;
-  compressor.knee.value = 12;
-  compressor.ratio.value = 2.4;
-  compressor.attack.value = 0.012;
-  compressor.release.value = 0.28;
-  master.gain.value = 0.78;
+  wetLowpass.frequency.value = 5200;
+  wet.gain.value = 0.3;
+  compressor.threshold.value = -16;
+  compressor.knee.value = 10;
+  compressor.ratio.value = 2.2;
+  compressor.attack.value = 0.008;
+  compressor.release.value = 0.22;
+  master.gain.value = 0.86;
 
-  input.connect(body);
-  body.connect(air);
-  air.connect(dry);
-  air.connect(predelay);
+  input.connect(dry);
+  input.connect(predelay);
   predelay.connect(convolver);
   convolver.connect(wetHighpass);
   wetHighpass.connect(wetLowpass);
@@ -102,142 +156,115 @@ export function createSynth(ctx) {
   compressor.connect(master);
   master.connect(ctx.destination);
 
-  const rate = ctx.sampleRate;
-  const noiseBuffer = ctx.createBuffer(1, rate, rate);
-  const noiseData = noiseBuffer.getChannelData(0);
-  for (let i = 0; i < noiseData.length; i++) noiseData[i] = Math.random() * 2 - 1;
-
   const live = new Map();
   const scheduled = new Set();
+  const pendingLive = new Map();
 
   function releaseVoice(voice) {
     if (!voice || voice.dead) return;
     voice.dead = true;
     const time = ctx.currentTime;
-    for (const gain of voice.gains) {
-      const param = gain.gain;
-      param.cancelScheduledValues(time);
-      const current = Math.max(0.0001, param.value || 0.0001);
+    const param = voice.gain.gain;
+    param.cancelScheduledValues(time);
+    if (voice.when > time + 0.004) {
+      param.setValueAtTime(0.0001, time);
+      voice.stopAt = voice.when;
+    } else {
+      const current = Math.max(0.0001, param.value || voice.level || 0.0001);
       param.setValueAtTime(current, time);
-      param.setTargetAtTime(0.0001, time + 0.004, voice.damper);
+      param.exponentialRampToValueAtTime(0.0001, time + voice.damper);
+      voice.stopAt = time + voice.damper + 0.04;
     }
-    const stopAt = time + voice.damper * 8 + 0.06;
-    for (const node of voice.nodes) {
-      try {
-        node.stop(stopAt);
-      } catch {
-        /* already stopped */
-      }
+    if (!voice.stopCalled) {
+      voice.stopCalled = true;
+      try { voice.source.stop(voice.stopAt); } catch { /* already stopped */ }
     }
-    live.delete(voice.midi);
+    if (live.get(voice.midi) === voice) live.delete(voice.midi);
     scheduled.delete(voice);
   }
 
   function spawn(midi, velocity, when, duration, gainScale) {
+    if (!library) return null;
     const amount = Math.max(0.04, Math.min(1, (velocity / 127) * gainScale));
-    if (amount <= 0) return null;
-    const freq = 440 * 2 ** ((midi - 69) / 12);
-    const bend = stiffness(midi);
-    const count = midi > 93 ? 3 : midi > 80 ? 4 : 5;
-    const weights = [1, 0.56, 0.32, 0.18, 0.1];
-    const bright = 0.58 + amount * 0.9;
-    const raw = [];
-    let sum = 0;
-    for (let n = 1; n <= count; n++) {
-      const weight = weights[n - 1] * Math.pow(bright, (n - 1) * 0.4);
-      raw.push(weight);
-      sum += weight;
-    }
-    const peak = 0.22 * Math.pow(amount, 1.12);
-    const lowpass = ctx.createBiquadFilter();
-    lowpass.type = 'lowpass';
-    const open = Math.min(9800, 1500 + amount * 4800 + midi * 24);
-    const closed = Math.max(680, Math.min(open * 0.42, 2400 + midi * 10));
-    lowpass.frequency.setValueAtTime(open, when);
-    lowpass.frequency.exponentialRampToValueAtTime(closed, when + 0.42);
-    lowpass.Q.value = 0.55;
-    const panner = ctx.createStereoPanner();
-    panner.pan.setValueAtTime(Math.max(-0.6, Math.min(0.6, (midi - 64) / 48)), when);
-
-    const oscs = [];
-    const gains = [];
+    const record = nearest(midi);
+    const level = Math.max(0.0002, 0.42 * Math.pow(amount, 1.2));
+    const startAt = Math.max(when, ctx.currentTime);
+    const releaseAt = startAt + Math.max(0.05, duration);
     const damper = damperTime(midi);
-    const releaseAt = when + Math.max(0.05, duration);
-
-    function addTone(hz, amp, partial) {
-      const osc = ctx.createOscillator();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(Math.max(20, hz), when);
-      const gain = ctx.createGain();
-      const level = Math.max(0.0002, amp);
-      gain.gain.setValueAtTime(0.0001, when);
-      gain.gain.exponentialRampToValueAtTime(level, when + 0.004 + partial * 0.0008);
-      gain.gain.setTargetAtTime(0.0001, when + 0.012, ringTime(midi, partial));
-      gain.gain.setTargetAtTime(0.0001, releaseAt, damper);
-      osc.connect(gain);
-      gain.connect(lowpass);
-      osc.start(when);
-      oscs.push(osc);
-      gains.push(gain);
+    const source = ctx.createBufferSource();
+    source.buffer = record.buffer;
+    source.playbackRate.setValueAtTime(2 ** ((midi - record.midi) / 12), startAt);
+    const tone = ctx.createBiquadFilter();
+    tone.type = 'lowpass';
+    tone.Q.value = 0.7;
+    tone.frequency.setValueAtTime(Math.min(19000, 5200 + Math.pow(amount, 0.85) * 13800), startAt);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(level, startAt);
+    gain.gain.setValueAtTime(level, Math.max(releaseAt, startAt + 0.02));
+    gain.gain.exponentialRampToValueAtTime(0.0001, releaseAt + damper);
+    source.connect(tone);
+    tone.connect(gain);
+    gain.connect(input);
+    const stopAt = releaseAt + damper + 0.03;
+    source.start(startAt);
+    const voice = { midi, source, gain, damper, level, when: startAt, end: stopAt, dead: false, stopCalled: false };
+    if (typeof ctx.startRendering === 'function') {
+      voice.stopCalled = true;
+      source.stop(stopAt);
+    } else {
+      const wait = Math.max(20, (stopAt - ctx.currentTime) * 1000);
+      setTimeout(() => {
+        if (voice.stopCalled) return;
+        voice.stopCalled = true;
+        try { source.stop(); } catch { /* buffer already ended */ }
+      }, wait);
     }
-
-    for (let n = 1; n <= count; n++) {
-      const share = raw[n - 1] / sum;
-      addTone(partialHz(freq, n, bend), peak * share * (n === 1 ? 1.12 : 1), n);
-    }
-    if (midi > 33 && midi < 94) {
-      const drift = 1.0015 + (midi - 60) * 0.000018;
-      addTone(partialHz(freq, 1, bend) * drift, peak * (raw[0] / sum) * 0.36, 1);
-    }
-    if (midi < 46) {
-      addTone(freq * 0.5, peak * 0.1, 4);
-    }
-
-    const noise = ctx.createBufferSource();
-    noise.buffer = noiseBuffer;
-    const hammer = ctx.createBiquadFilter();
-    hammer.type = 'bandpass';
-    hammer.frequency.value = 900 + midi * 28;
-    hammer.Q.value = 0.7;
-    const noiseGain = ctx.createGain();
-    const tick = Math.max(0.0002, peak * (0.22 + amount * 0.35));
-    noiseGain.gain.setValueAtTime(0.0001, when);
-    noiseGain.gain.exponentialRampToValueAtTime(tick, when + 0.003);
-    noiseGain.gain.exponentialRampToValueAtTime(0.0001, when + 0.032);
-    noise.connect(hammer);
-    hammer.connect(noiseGain);
-    noiseGain.connect(lowpass);
-    noise.start(when, Math.random() * 0.8);
-    noise.stop(when + 0.04);
-
-    lowpass.connect(panner);
-    panner.connect(input);
-
-    const stopAt = releaseAt + damper * 8 + 0.05;
-    for (const osc of oscs) osc.stop(stopAt);
-
-    return { midi, gains, nodes: [...oscs, noise], damper, end: stopAt, dead: false };
+    return voice;
   }
+
+  function playLive(midi, velocity) {
+    const previous = live.get(midi);
+    if (previous) releaseVoice(previous);
+    const voice = spawn(midi, velocity, ctx.currentTime, 24, 1);
+    if (voice) live.set(midi, voice);
+  }
+
+  function flushPending() {
+    if (!library || !pendingLive.size) return;
+    const queued = [...pendingLive];
+    pendingLive.clear();
+    for (const [midi, velocity] of queued) playLive(midi, velocity);
+  }
+
+  function whenReady() {
+    return loadLibrary(ctx).then(() => flushPending());
+  }
+
+  whenReady().catch((error) => console.warn(error));
 
   return {
     master,
+    whenReady,
+    isReady: () => !!library,
     noteOn(midi, velocity) {
       try {
-        const previous = live.get(midi);
-        if (previous) releaseVoice(previous);
-        const voice = spawn(midi, velocity, ctx.currentTime, 40, 1);
-        if (voice) live.set(midi, voice);
+        if (!library) {
+          pendingLive.set(midi, velocity);
+          return;
+        }
+        playLive(midi, velocity);
       } catch (error) {
         console.warn(error);
       }
     },
     noteOff(midi) {
+      pendingLive.delete(midi);
       const voice = live.get(midi);
       if (voice) releaseVoice(voice);
     },
     playScheduled(midi, velocity, when, duration, gainScale = 1) {
       try {
-        const voice = spawn(midi, velocity, Math.max(when, ctx.currentTime), Math.max(0.05, duration), gainScale);
+        const voice = spawn(midi, velocity, when, Math.max(0.05, duration), gainScale);
         if (!voice) return;
         scheduled.add(voice);
         if (typeof ctx.startRendering !== 'function') {
@@ -253,6 +280,7 @@ export function createSynth(ctx) {
       scheduled.clear();
     },
     stopLive() {
+      pendingLive.clear();
       for (const voice of live.values()) releaseVoice(voice);
       live.clear();
     },

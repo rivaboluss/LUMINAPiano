@@ -31,6 +31,7 @@ static class Launcher
         { ".map", "application/json" },
         { ".webm", "video/webm" },
         { ".mp3", "audio/mpeg" },
+        { ".ogg", "audio/ogg" },
         { ".wav", "audio/wav" },
         { ".mid", "audio/midi" },
         { ".midi", "audio/midi" }

@@ -11,6 +11,10 @@
 
 请使用 Chrome 或 Edge。电钢琴自己有声音时，可以关掉「电脑发声」。
 
+## 琴声
+
+电脑发声用的是 Alexander Holm 录制的 Salamander Grand Piano，一台 Yamaha C5 三角钢琴，授权为 [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)。原录音在 [archive.org](https://archive.org/details/SalamanderGrandPianoV3)。页面和免安装包里都保留了署名。
+
 ## 直接下载
 
 免安装发布版已经放在 [Releases](https://github.com/rivaboluss/LUMINAPiano/releases)。下载压缩包，解压后双击 `LUMINA 流光钢琴.exe`。

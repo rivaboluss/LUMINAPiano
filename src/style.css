@@ -124,6 +124,7 @@ body.chrome-hidden #btn-open { display: grid; place-items: center; }
   font-weight: 700;
 }
 .hint, .status, .help p { margin: 6px 0; color: var(--muted); font-size: 12px; line-height: 1.55; }
+.help a { color: var(--accent-2); }
 .lbl, .split {
   display: flex;
   justify-content: space-between;
